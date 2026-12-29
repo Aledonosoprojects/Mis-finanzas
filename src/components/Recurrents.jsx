@@ -1,15 +1,5 @@
 
-import { useState } from 'react';
-
-const categorias = [
-  'Alimentación',
-  'Transporte',
-  'Vivienda',
-  'Ocio',
-  'Estudios',
-  'Salud',
-  'Otros',
-];
+import { useState, useEffect } from 'react';
 
 function fechaLocal() {
   const ahora = new Date();
@@ -20,8 +10,40 @@ function fechaLocal() {
   return `${anio}-${mes}-${dia}`;
 }
 
-function Recurrents({ recurrentes, onGuardar, onEliminar, onAlternar }) {
+function Recurrents({
+  recurrentes,
+  onGuardar,
+  onEliminar,
+  onAlternar,
+  categorias = [],
+  cuentas = [],
+}) {
   const [editando, setEditando] = useState(null);
+  const [categoriaSeleccionada, setCategoriaSeleccionada] = useState('');
+  const [subcategoriaSeleccionada, setSubcategoriaSeleccionada] = useState('');
+  const [cuentaSeleccionada, setCuentaSeleccionada] = useState('');
+
+  useEffect(() => {
+    setCategoriaSeleccionada(
+      editando?.categoria ?? categorias[0]?.nombre ?? ''
+    );
+    setSubcategoriaSeleccionada(editando?.subcategoria ?? '');
+    setCuentaSeleccionada(
+      editando?.cuentaId ?? cuentas[0]?.id ?? ''
+    );
+  }, [editando, categorias, cuentas]);
+
+  const categoriaActual = categorias.find(
+    (categoria) => categoria.nombre === categoriaSeleccionada
+  );
+
+  const subcategoriasDisponibles =
+    categoriaActual?.subcategorias || [];
+
+  function cambiarCategoria(event) {
+    setCategoriaSeleccionada(event.target.value);
+    setSubcategoriaSeleccionada('');
+  }
 
   function enviarFormulario(event) {
     event.preventDefault();
@@ -32,7 +54,9 @@ function Recurrents({ recurrentes, onGuardar, onEliminar, onAlternar }) {
       id: editando?.id ?? Date.now(),
       concepto: elementos.concepto.value.trim(),
       tipo: elementos.tipo.value,
-      categoria: elementos.categoria.value,
+      categoria: categoriaSeleccionada,
+      subcategoria: subcategoriaSeleccionada,
+      cuentaId: cuentaSeleccionada,
       cantidad: Number(elementos.cantidad.value),
       frecuencia: elementos.frecuencia.value,
       proximaFecha: elementos.proximaFecha.value,
@@ -41,6 +65,9 @@ function Recurrents({ recurrentes, onGuardar, onEliminar, onAlternar }) {
 
     onGuardar(recurrencia);
     setEditando(null);
+    setCategoriaSeleccionada(categorias[0]?.nombre ?? '');
+    setSubcategoriaSeleccionada('');
+    setCuentaSeleccionada(cuentas[0]?.id ?? '');
     event.currentTarget.reset();
   }
 
@@ -98,18 +125,55 @@ function Recurrents({ recurrentes, onGuardar, onEliminar, onAlternar }) {
             <option value="ingreso">Ingreso</option>
           </select>
 
-          <label>Categoría</label>
+          <label>Cuenta</label>
           <select
-            name="categoria"
-            defaultValue={editando?.categoria ?? 'Otros'}
+            name="cuenta"
+            value={cuentaSeleccionada}
+            onChange={(event) =>
+              setCuentaSeleccionada(event.target.value)
+            }
             required
           >
-            {categorias.map((categoria) => (
-              <option key={categoria} value={categoria}>
-                {categoria}
+            {cuentas.map((cuenta) => (
+              <option key={cuenta.id} value={cuenta.id}>
+                {cuenta.icono} {cuenta.nombre}
               </option>
             ))}
           </select>
+
+          <label>Categoría</label>
+          <select
+            name="categoria"
+            value={categoriaSeleccionada}
+            onChange={cambiarCategoria}
+            required
+          >
+            {categorias.map((categoria) => (
+              <option key={categoria.id} value={categoria.nombre}>
+                {categoria.icono} {categoria.nombre}
+              </option>
+            ))}
+          </select>
+
+          {subcategoriasDisponibles.length > 0 && (
+            <>
+              <label>Subcategoría</label>
+              <select
+                name="subcategoria"
+                value={subcategoriaSeleccionada}
+                onChange={(event) =>
+                  setSubcategoriaSeleccionada(event.target.value)
+                }
+              >
+                <option value="">Sin subcategoría</option>
+                {subcategoriasDisponibles.map((subcategoria) => (
+                  <option key={subcategoria} value={subcategoria}>
+                    {subcategoria}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
 
           <label>Importe (€)</label>
           <input
@@ -186,8 +250,21 @@ function Recurrents({ recurrentes, onGuardar, onEliminar, onAlternar }) {
                       <strong>{recurrencia.concepto}</strong>
 
                       <span>
-                        {recurrencia.categoria} · {recurrencia.frecuencia}
+                        {recurrencia.categoria}
+                        {recurrencia.subcategoria
+                          ? ` · ${recurrencia.subcategoria}`
+                          : ''}
+                        {' · '}
+                        {recurrencia.frecuencia}
                       </span>
+
+                      <small>
+                        Cuenta: {
+                          cuentas.find(
+                            (cuenta) => cuenta.id === recurrencia.cuentaId
+                          )?.nombre || cuentas[0]?.nombre || 'Cuenta principal'
+                        }
+                      </small>
 
                       <small>
                         Próxima fecha: {recurrencia.proximaFecha}

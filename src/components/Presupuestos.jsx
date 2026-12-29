@@ -1,17 +1,12 @@
 
 import { useState } from 'react';
 
-const categorias = [
-  { nombre: 'Alimentación', icono: '🛒' },
-  { nombre: 'Transporte', icono: '🚗' },
-  { nombre: 'Vivienda', icono: '🏠' },
-  { nombre: 'Ocio', icono: '🎮' },
-  { nombre: 'Estudios', icono: '📚' },
-  { nombre: 'Salud', icono: '💊' },
-  { nombre: 'Otros', icono: '📦' },
-];
-
-function Presupuestos({ movimientos, presupuestos, onCambiarPresupuesto }) {
+function Presupuestos({
+  movimientos,
+  presupuestos,
+  onCambiarPresupuesto,
+  categorias = [],
+}) {
   const fechaActual = new Date();
 
   const mesInicial = [
@@ -22,7 +17,7 @@ function Presupuestos({ movimientos, presupuestos, onCambiarPresupuesto }) {
   const [mes, setMes] = useState(mesInicial);
 
   const formatoEuro = (cantidad) =>
-    cantidad.toLocaleString('es-ES', {
+    Number(cantidad).toLocaleString('es-ES', {
       style: 'currency',
       currency: 'EUR',
     });
@@ -38,7 +33,7 @@ function Presupuestos({ movimientos, presupuestos, onCambiarPresupuesto }) {
   );
 
   const totalGastado = gastosMes.reduce(
-    (total, m) => total + m.cantidad,
+    (total, m) => total + Number(m.cantidad || 0),
     0
   );
 
@@ -83,7 +78,13 @@ function Presupuestos({ movimientos, presupuestos, onCambiarPresupuesto }) {
 
         <div className="budget-overview-card">
           <span>Disponible</span>
-          <strong className={totalPresupuestado - totalGastado < 0 ? 'expense' : 'income'}>
+          <strong
+            className={
+              totalPresupuestado - totalGastado < 0
+                ? 'expense'
+                : 'income'
+            }
+          >
             {formatoEuro(totalPresupuestado - totalGastado)}
           </strong>
         </div>
@@ -122,33 +123,47 @@ function Presupuestos({ movimientos, presupuestos, onCambiarPresupuesto }) {
 
           const gastado = gastosMes
             .filter((m) => m.categoria === categoria.nombre)
-            .reduce((total, m) => total + m.cantidad, 0);
+            .reduce(
+              (total, m) => total + Number(m.cantidad || 0),
+              0
+            );
 
           const porcentaje =
             limite > 0 ? (gastado / limite) * 100 : 0;
 
           const superado = limite > 0 && gastado > limite;
+
           const cercaDelLimite =
             limite > 0 && porcentaje >= 80 && !superado;
 
           return (
-            <article className="panel budget-card" key={categoria.nombre}>
+            <article
+              className="panel budget-card"
+              key={categoria.id}
+            >
               <div className="budget-card-heading">
                 <div className="budget-category-name">
-                  <span className="budget-icon">{categoria.icono}</span>
+                  <span className="budget-icon">
+                    {categoria.icono || '📦'}
+                  </span>
                   <strong>{categoria.nombre}</strong>
                 </div>
 
                 {superado && (
-                  <span className="budget-warning">Límite superado</span>
+                  <span className="budget-warning">
+                    Límite superado
+                  </span>
                 )}
 
                 {cercaDelLimite && (
-                  <span className="budget-near">Cerca del límite</span>
+                  <span className="budget-near">
+                    Cerca del límite
+                  </span>
                 )}
               </div>
 
               <label>Presupuesto mensual (€)</label>
+
               <input
                 type="number"
                 min="0"
@@ -168,6 +183,7 @@ function Presupuestos({ movimientos, presupuestos, onCambiarPresupuesto }) {
                 <span>
                   Gastado: <strong>{formatoEuro(gastado)}</strong>
                 </span>
+
                 <span>
                   Presupuesto: <strong>{formatoEuro(limite)}</strong>
                 </span>
@@ -182,7 +198,9 @@ function Presupuestos({ movimientos, presupuestos, onCambiarPresupuesto }) {
                         ? 'budget-progress-fill near'
                         : 'budget-progress-fill'
                   }
-                  style={{ width: `${Math.min(porcentaje, 100)}%` }}
+                  style={{
+                    width: `${Math.min(porcentaje, 100)}%`,
+                  }}
                 />
               </div>
 
@@ -193,6 +211,38 @@ function Presupuestos({ movimientos, presupuestos, onCambiarPresupuesto }) {
                     ? `Te has pasado ${formatoEuro(gastado - limite)}`
                     : `Te quedan ${formatoEuro(limite - gastado)}`}
               </p>
+
+              {(categoria.subcategorias || []).length > 0 && (
+                <div className="budget-subcategories">
+                  <p><strong>Subcategorías:</strong></p>
+
+                  {categoria.subcategorias.map((subcategoria) => {
+                    const gastadoSubcategoria = gastosMes
+                      .filter(
+                        (m) =>
+                          m.categoria === categoria.nombre &&
+                          m.subcategoria === subcategoria
+                      )
+                      .reduce(
+                        (total, m) =>
+                          total + Number(m.cantidad || 0),
+                        0
+                      );
+
+                    return (
+                      <div
+                        className="budget-card-numbers"
+                        key={subcategoria}
+                      >
+                        <span>{subcategoria}</span>
+                        <strong>
+                          {formatoEuro(gastadoSubcategoria)}
+                        </strong>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </article>
           );
         })}

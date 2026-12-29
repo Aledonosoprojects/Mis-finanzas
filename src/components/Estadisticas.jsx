@@ -1,23 +1,13 @@
 
 import { useState } from 'react';
 
-const categorias = [
-  { nombre: 'Alimentación', icono: '🛒' },
-  { nombre: 'Transporte', icono: '🚗' },
-  { nombre: 'Vivienda', icono: '🏠' },
-  { nombre: 'Ocio', icono: '🎮' },
-  { nombre: 'Estudios', icono: '📚' },
-  { nombre: 'Salud', icono: '💊' },
-  { nombre: 'Otros', icono: '📦' },
-];
-
 const formatoEuro = (cantidad) =>
-  cantidad.toLocaleString('es-ES', {
+  Number(cantidad).toLocaleString('es-ES', {
     style: 'currency',
     currency: 'EUR',
   });
 
-function Estadisticas({ movimientos }) {
+function Estadisticas({ movimientos, categorias = [] }) {
   const fechaActual = new Date();
 
   const mesInicial = [
@@ -35,14 +25,15 @@ function Estadisticas({ movimientos }) {
 
   const ingresos = movimientosMes
     .filter((m) => m.tipo === 'ingreso')
-    .reduce((total, m) => total + Number(m.cantidad), 0);
+    .reduce((total, m) => total + Number(m.cantidad || 0), 0);
 
   const gastos = movimientosMes
     .filter((m) => m.tipo === 'gasto')
-    .reduce((total, m) => total + Number(m.cantidad), 0);
+    .reduce((total, m) => total + Number(m.cantidad || 0), 0);
 
   const balance = ingresos - gastos;
 
+  // EVOLUCIÓN DE LOS ÚLTIMOS SEIS MESES
   const meses = Array.from({ length: 6 }, (_, i) => {
     const fecha = new Date(anio, numeroMes - 1 - (5 - i), 1);
 
@@ -57,11 +48,25 @@ function Estadisticas({ movimientos }) {
         month: 'short',
       }),
       ingresos: movimientos
-        .filter((m) => m.tipo === 'ingreso' && m.fecha?.startsWith(clave))
-        .reduce((total, m) => total + Number(m.cantidad), 0),
+        .filter(
+          (m) =>
+            m.tipo === 'ingreso' &&
+            m.fecha?.startsWith(clave)
+        )
+        .reduce(
+          (total, m) => total + Number(m.cantidad || 0),
+          0
+        ),
       gastos: movimientos
-        .filter((m) => m.tipo === 'gasto' && m.fecha?.startsWith(clave))
-        .reduce((total, m) => total + Number(m.cantidad), 0),
+        .filter(
+          (m) =>
+            m.tipo === 'gasto' &&
+            m.fecha?.startsWith(clave)
+        )
+        .reduce(
+          (total, m) => total + Number(m.cantidad || 0),
+          0
+        ),
     };
   });
 
@@ -70,17 +75,45 @@ function Estadisticas({ movimientos }) {
     ...meses.flatMap((m) => [m.ingresos, m.gastos])
   );
 
+  // GASTOS POR CATEGORÍA
   const gastosCategorias = categorias
-    .map((categoria) => ({
-      ...categoria,
-      total: movimientosMes
-        .filter(
-          (m) =>
-            m.tipo === 'gasto' &&
-            m.categoria === categoria.nombre
-        )
-        .reduce((total, m) => total + Number(m.cantidad), 0),
-    }))
+    .map((categoria) => {
+      const movimientosCategoria = movimientosMes.filter(
+        (m) =>
+          m.tipo === 'gasto' &&
+          m.categoria === categoria.nombre
+      );
+
+      const total = movimientosCategoria.reduce(
+        (suma, m) => suma + Number(m.cantidad || 0),
+        0
+      );
+
+      const subcategorias = (categoria.subcategorias || [])
+        .map((subcategoria) => {
+          const totalSubcategoria = movimientosCategoria
+            .filter(
+              (m) => m.subcategoria === subcategoria
+            )
+            .reduce(
+              (suma, m) => suma + Number(m.cantidad || 0),
+              0
+            );
+
+          return {
+            nombre: subcategoria,
+            total: totalSubcategoria,
+          };
+        })
+        .filter((subcategoria) => subcategoria.total > 0)
+        .sort((a, b) => b.total - a.total);
+
+      return {
+        ...categoria,
+        total,
+        subcategorias,
+      };
+    })
     .filter((categoria) => categoria.total > 0)
     .sort((a, b) => b.total - a.total);
 
@@ -90,11 +123,6 @@ function Estadisticas({ movimientos }) {
     ...m,
     balance: m.ingresos - m.gastos,
   }));
-
-  const maximoCategoria = Math.max(
-    1,
-    ...gastosCategorias.map((c) => c.total)
-  );
 
   return (
     <div className="statistics-page">
@@ -119,6 +147,7 @@ function Estadisticas({ movimientos }) {
         />
       </section>
 
+      {/* RESUMEN GENERAL */}
       <section className="statistics-overview">
         <article className="statistics-card">
           <div className="statistics-card-top">
@@ -146,10 +175,13 @@ function Estadisticas({ movimientos }) {
           <strong className={balance >= 0 ? 'income' : 'expense'}>
             {formatoEuro(balance)}
           </strong>
-          <small>{balance >= 0 ? 'Balance positivo' : 'Balance negativo'}</small>
+          <small>
+            {balance >= 0 ? 'Balance positivo' : 'Balance negativo'}
+          </small>
         </article>
       </section>
 
+      {/* EVOLUCIÓN MENSUAL */}
       <section className="panel statistics-chart-panel">
         <div className="statistics-heading">
           <div>
@@ -180,6 +212,7 @@ function Estadisticas({ movimientos }) {
                   }}
                   title={`Ingresos: ${formatoEuro(m.ingresos)}`}
                 />
+
                 <div
                   className="monthly-bar expense-bar"
                   style={{
@@ -195,6 +228,7 @@ function Estadisticas({ movimientos }) {
         </div>
       </section>
 
+      {/* GASTOS POR CATEGORÍA */}
       <section className="panel statistics-category-panel">
         <div className="statistics-heading">
           <div>
@@ -219,17 +253,22 @@ function Estadisticas({ movimientos }) {
         ) : (
           <div className="statistics-categories">
             {gastosCategorias.map((categoria) => {
-              const porcentaje = gastos > 0
-                ? (categoria.total / gastos) * 100
-                : 0;
+              const porcentaje =
+                gastos > 0
+                  ? (categoria.total / gastos) * 100
+                  : 0;
 
               return (
-                <div className="statistics-category" key={categoria.nombre}>
+                <div
+                  className="statistics-category"
+                  key={categoria.id}
+                >
                   <div className="statistics-category-heading">
                     <div className="statistics-category-name">
-                      <span>{categoria.icono}</span>
+                      <span>{categoria.icono || '📦'}</span>
                       <strong>{categoria.nombre}</strong>
                     </div>
+
                     <div className="statistics-category-value">
                       <strong>{formatoEuro(categoria.total)}</strong>
                       <span>{Math.round(porcentaje)} %</span>
@@ -242,6 +281,36 @@ function Estadisticas({ movimientos }) {
                       style={{ width: `${porcentaje}%` }}
                     />
                   </div>
+
+                  {/* DESGLOSE POR SUBCATEGORÍAS */}
+                  {categoria.subcategorias.length > 0 && (
+                    <div className="statistics-subcategories">
+                      {categoria.subcategorias.map((subcategoria) => {
+                        const porcentajeSubcategoria =
+                          categoria.total > 0
+                            ? (subcategoria.total / categoria.total) * 100
+                            : 0;
+
+                        return (
+                          <div
+                            className="statistics-subcategory"
+                            key={subcategoria.nombre}
+                          >
+                            <div>
+                              <span>{subcategoria.nombre}</span>
+                              <strong>
+                                {formatoEuro(subcategoria.total)}
+                              </strong>
+                            </div>
+
+                            <small>
+                              {Math.round(porcentajeSubcategoria)} % de la categoría
+                            </small>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -249,6 +318,7 @@ function Estadisticas({ movimientos }) {
         )}
       </section>
 
+      {/* BALANCE DE SEIS MESES */}
       <section className="panel statistics-balance-panel">
         <div className="statistics-heading">
           <div>
@@ -270,12 +340,16 @@ function Estadisticas({ movimientos }) {
         </div>
       </section>
 
+      {/* RESUMEN DEL MES */}
       <section className="panel statistics-highlight">
         <span className="statistics-highlight-icon">💡</span>
         <div>
           <h3>Tu resumen del mes</h3>
+
           {gastos === 0 ? (
-            <p>Añade movimientos para obtener un análisis de tus gastos.</p>
+            <p>
+              Añade movimientos para obtener un análisis de tus gastos.
+            </p>
           ) : (
             <p>
               {mayorCategoria

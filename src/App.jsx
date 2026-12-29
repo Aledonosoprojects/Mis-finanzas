@@ -8,6 +8,26 @@ import Ahorro from './components/Ahorro';
 import Estadisticas from './components/Estadisticas';
 import Recurrents from './components/Recurrents';
 import Calendario from './components/Calendario';
+import Categorias from './components/Categorias';
+import Cuentas from './components/Cuentas';
+
+const categoriasIniciales = [
+  { id: 'alimentacion', nombre: 'Alimentación', icono: '🛒', subcategorias: [] },
+  { id: 'transporte', nombre: 'Transporte', icono: '🚗', subcategorias: [] },
+  { id: 'vivienda', nombre: 'Vivienda', icono: '🏠', subcategorias: [] },
+  { id: 'ocio', nombre: 'Ocio', icono: '🎮', subcategorias: [] },
+  { id: 'estudios', nombre: 'Estudios', icono: '📚', subcategorias: [] },
+  { id: 'salud', nombre: 'Salud', icono: '💊', subcategorias: [] },
+  { id: 'otros', nombre: 'Otros', icono: '📦', subcategorias: [] },
+];
+
+const cuentaPrincipalInicial = {
+  id: 'cuenta-principal',
+  nombre: 'Cuenta principal',
+  tipo: 'Banco',
+  saldoInicial: 0,
+  icono: '🏦',
+};
 
 function leerLocalStorage(clave, valorInicial) {
   try {
@@ -19,7 +39,6 @@ function leerLocalStorage(clave, valorInicial) {
 }
 
 function App() {
-  // DATOS GUARDADOS
   const [movimientos, setMovimientos] = useState(() =>
     leerLocalStorage('mis-finanzas-movimientos', [])
   );
@@ -36,11 +55,21 @@ function App() {
     leerLocalStorage('mis-finanzas-recurrentes', [])
   );
 
-  // NAVEGACIÓN
+  const [categorias, setCategorias] = useState(() =>
+    leerLocalStorage('mis-finanzas-categorias', categoriasIniciales)
+  );
+
+  const [cuentas, setCuentas] = useState(() => {
+    const guardadas = leerLocalStorage('mis-finanzas-cuentas', null);
+
+    return Array.isArray(guardadas) && guardadas.length > 0
+      ? guardadas
+      : [cuentaPrincipalInicial];
+  });
+
   const [seccion, setSeccion] = useState('resumen');
   const [movimientoEditar, setMovimientoEditar] = useState(null);
 
-  // FILTROS DE MOVIMIENTOS
   const [busqueda, setBusqueda] = useState('');
   const [filtroTipo, setFiltroTipo] = useState('todos');
   const [filtroCategoria, setFiltroCategoria] = useState('todas');
@@ -76,22 +105,58 @@ function App() {
     );
   }, [recurrentes]);
 
-  // PROCESAR MOVIMIENTOS RECURRENTES VENCIDOS AL ABRIR LA APP
+  useEffect(() => {
+    localStorage.setItem(
+      'mis-finanzas-categorias',
+      JSON.stringify(categorias)
+    );
+  }, [categorias]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      'mis-finanzas-cuentas',
+      JSON.stringify(cuentas)
+    );
+  }, [cuentas]);
+
+  // ASIGNAR UNA CUENTA PREDETERMINADA A LOS REGISTROS ANTIGUOS
+  useEffect(() => {
+    setMovimientos((anteriores) =>
+      anteriores.map((movimiento) =>
+        movimiento.cuentaId
+          ? movimiento
+          : {
+              ...movimiento,
+              cuentaId: 'cuenta-principal',
+            }
+      )
+    );
+
+    setRecurrentes((anteriores) =>
+      anteriores.map((recurrente) =>
+        recurrente.cuentaId
+          ? recurrente
+          : {
+              ...recurrente,
+              cuentaId: 'cuenta-principal',
+            }
+      )
+    );
+  }, []);
+
+  // PROCESAR MOVIMIENTOS RECURRENTES VENCIDOS
   useEffect(() => {
     const hoy = new Date();
     hoy.setHours(0, 0, 0, 0);
 
-    const movimientosNuevos = [];
-    const recurrentesActualizados = recurrentes.map((recurrente) => {
-      if (
-        recurrente.pausada ||
-        recurrente.activa === false ||
-        !recurrente.proximaFecha
-      ) {
-        return recurrente;
+    const nuevos = [];
+
+    const actualizados = recurrentes.map((r) => {
+      if (r.pausada || r.activa === false || !r.proximaFecha) {
+        return r;
       }
 
-      let fecha = new Date(`${recurrente.proximaFecha}T00:00:00`);
+      const fecha = new Date(`${r.proximaFecha}T00:00:00`);
       let limite = 0;
 
       while (fecha <= hoy && limite < 500) {
@@ -101,40 +166,41 @@ function App() {
           String(fecha.getDate()).padStart(2, '0'),
         ].join('-');
 
-        const idMovimiento = `recurrente-${recurrente.id}-${fechaTexto}`;
+        const id = `recurrente-${r.id}-${fechaTexto}`;
 
-        const yaExiste =
-          movimientos.some((m) => m.id === idMovimiento) ||
-          movimientosNuevos.some((m) => m.id === idMovimiento);
-
-        if (!yaExiste) {
-          movimientosNuevos.push({
-            id: idMovimiento,
-            tipo: recurrente.tipo,
-            concepto: recurrente.concepto,
-            categoria: recurrente.categoria,
-            cantidad: Number(recurrente.cantidad),
+        if (
+          !movimientos.some((m) => m.id === id) &&
+          !nuevos.some((m) => m.id === id)
+        ) {
+          nuevos.push({
+            id,
+            tipo: r.tipo,
+            concepto: r.concepto,
+            categoria: r.categoria,
+            subcategoria: r.subcategoria || '',
+            cantidad: Number(r.cantidad),
             fecha: fechaTexto,
             recurrente: true,
+            cuentaId: r.cuentaId || 'cuenta-principal',
           });
         }
 
-        if (recurrente.frecuencia === 'semanal') {
+        if (r.frecuencia === 'semanal') {
           fecha.setDate(fecha.getDate() + 7);
-        } else if (recurrente.frecuencia === 'anual') {
+        } else if (r.frecuencia === 'anual') {
           fecha.setFullYear(fecha.getFullYear() + 1);
         } else {
-          const diaOriginal = fecha.getDate();
+          const dia = fecha.getDate();
           fecha.setDate(1);
           fecha.setMonth(fecha.getMonth() + 1);
 
-          const ultimoDia = new Date(
+          const ultimo = new Date(
             fecha.getFullYear(),
             fecha.getMonth() + 1,
             0
           ).getDate();
 
-          fecha.setDate(Math.min(diaOriginal, ultimoDia));
+          fecha.setDate(Math.min(dia, ultimo));
         }
 
         limite++;
@@ -146,55 +212,37 @@ function App() {
         String(fecha.getDate()).padStart(2, '0'),
       ].join('-');
 
-      return {
-        ...recurrente,
-        proximaFecha,
-      };
+      return { ...r, proximaFecha };
     });
 
-    if (movimientosNuevos.length > 0) {
-      setMovimientos((anteriores) => [
-        ...movimientosNuevos,
-        ...anteriores,
-      ]);
+    if (nuevos.length) {
+      setMovimientos((anteriores) => [...nuevos, ...anteriores]);
     }
 
-    if (
-      JSON.stringify(recurrentesActualizados) !==
-      JSON.stringify(recurrentes)
-    ) {
-      setRecurrentes(recurrentesActualizados);
+    if (JSON.stringify(actualizados) !== JSON.stringify(recurrentes)) {
+      setRecurrentes(actualizados);
     }
+
+    // Se ejecuta una sola vez al iniciar la aplicación.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // AÑADIR MOVIMIENTO
-  function agregarMovimiento(movimiento) {
-    setMovimientos((anteriores) => [movimiento, ...anteriores]);
+  // MOVIMIENTOS
+  function agregarMovimiento(m) {
+    setMovimientos((a) => [m, ...a]);
   }
 
-  // GUARDAR EDICIÓN DE MOVIMIENTO
-  function guardarEdicion(movimientoActualizado) {
-    setMovimientos((anteriores) =>
-      anteriores.map((movimiento) =>
-        movimiento.id === movimientoActualizado.id
-          ? movimientoActualizado
-          : movimiento
-      )
+  function guardarEdicion(m) {
+    setMovimientos((a) =>
+      a.map((x) => (x.id === m.id ? m : x))
     );
 
     setMovimientoEditar(null);
   }
 
-  // ELIMINAR MOVIMIENTO
   function eliminarMovimiento(id) {
-    const confirmar = window.confirm(
-      '¿Seguro que quieres eliminar este movimiento?'
-    );
-
-    if (confirmar) {
-      setMovimientos((anteriores) =>
-        anteriores.filter((movimiento) => movimiento.id !== id)
-      );
+    if (window.confirm('¿Seguro que quieres eliminar este movimiento?')) {
+      setMovimientos((a) => a.filter((m) => m.id !== id));
 
       if (movimientoEditar?.id === id) {
         setMovimientoEditar(null);
@@ -202,77 +250,57 @@ function App() {
     }
   }
 
-  // EDITAR MOVIMIENTO SIN CAMBIAR DE SECCIÓN
-  function editarMovimiento(movimiento) {
-    setMovimientoEditar(movimiento);
+  function editarMovimiento(m) {
+    setMovimientoEditar(m);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  // CAMBIAR PRESUPUESTO
+  // PRESUPUESTOS
   function cambiarPresupuesto(mes, categoria, cantidad) {
-    setPresupuestos((anteriores) => ({
-      ...anteriores,
+    setPresupuestos((a) => ({
+      ...a,
       [mes]: {
-        ...anteriores[mes],
+        ...a[mes],
         [categoria]: cantidad,
       },
     }));
   }
 
-  // GUARDAR OBJETIVO DE AHORRO
-  function guardarObjetivo(objetivo) {
-    setObjetivos((anteriores) => {
-      const existe = anteriores.some((o) => o.id === objetivo.id);
-
-      if (existe) {
-        return anteriores.map((o) =>
-          o.id === objetivo.id ? objetivo : o
-        );
-      }
-
-      return [...anteriores, objetivo];
-    });
+  // OBJETIVOS DE AHORRO
+  function guardarObjetivo(o) {
+    setObjetivos((a) =>
+      a.some((x) => x.id === o.id)
+        ? a.map((x) => (x.id === o.id ? o : x))
+        : [...a, o]
+    );
   }
 
-  // ELIMINAR OBJETIVO
   function eliminarObjetivo(id) {
-    setObjetivos((anteriores) =>
-      anteriores.filter((objetivo) => objetivo.id !== id)
+    setObjetivos((a) => a.filter((o) => o.id !== id));
+  }
+
+  // MOVIMIENTOS RECURRENTES
+  function guardarRecurrente(r) {
+    setRecurrentes((a) =>
+      a.some((x) => x.id === r.id)
+        ? a.map((x) => (x.id === r.id ? r : x))
+        : [...a, r]
     );
   }
 
-  // GUARDAR RECURRENTE
-  function guardarRecurrente(recurrente) {
-    setRecurrentes((anteriores) => {
-      const existe = anteriores.some((r) => r.id === recurrente.id);
-
-      if (existe) {
-        return anteriores.map((r) =>
-          r.id === recurrente.id ? recurrente : r
-        );
-      }
-
-      return [...anteriores, recurrente];
-    });
-  }
-
-  // ELIMINAR RECURRENTE
   function eliminarRecurrente(id) {
-    const confirmar = window.confirm(
-      '¿Seguro que quieres eliminar este movimiento recurrente?'
-    );
-
-    if (confirmar) {
-      setRecurrentes((anteriores) =>
-        anteriores.filter((r) => r.id !== id)
-      );
+    if (
+      window.confirm(
+        '¿Seguro que quieres eliminar este movimiento recurrente?'
+      )
+    ) {
+      setRecurrentes((a) => a.filter((r) => r.id !== id));
     }
   }
 
-  // PAUSAR O REACTIVAR RECURRENTE
   function pausarRecurrente(id) {
-    setRecurrentes((anteriores) =>
-      anteriores.map((r) =>
+    setRecurrentes((a) =>
+      a.map((r) =>
         r.id === id
           ? {
               ...r,
@@ -284,6 +312,69 @@ function App() {
     );
   }
 
+  // CATEGORÍAS
+  function guardarCategoria(categoria) {
+    setCategorias((a) =>
+      a.some((x) => x.id === categoria.id)
+        ? a.map((x) => (x.id === categoria.id ? categoria : x))
+        : [...a, categoria]
+    );
+  }
+
+  function eliminarCategoria(id) {
+    const categoria = categorias.find((c) => c.id === id);
+
+    const usada =
+      movimientos.some((m) => m.categoria === categoria?.nombre) ||
+      recurrentes.some((r) => r.categoria === categoria?.nombre);
+
+    if (usada) {
+      window.alert(
+        'No puedes eliminar esta categoría porque está utilizada en movimientos o recurrentes.'
+      );
+      return;
+    }
+
+    if (window.confirm('¿Seguro que quieres eliminar esta categoría?')) {
+      setCategorias((a) => a.filter((c) => c.id !== id));
+    }
+  }
+
+  // CUENTAS FINANCIERAS
+  function guardarCuenta(cuenta) {
+    setCuentas((anteriores) =>
+      anteriores.some((c) => c.id === cuenta.id)
+        ? anteriores.map((c) => (c.id === cuenta.id ? cuenta : c))
+        : [...anteriores, cuenta]
+    );
+  }
+
+  function eliminarCuenta(id) {
+    const tieneMovimientos = movimientos.some(
+      (m) => m.cuentaId === id
+    );
+
+    const tieneRecurrentes = recurrentes.some(
+      (r) => r.cuentaId === id
+    );
+
+    if (tieneMovimientos || tieneRecurrentes) {
+      window.alert(
+        'No puedes eliminar esta cuenta porque tiene movimientos o recurrencias asociados.'
+      );
+      return;
+    }
+
+    if (cuentas.length <= 1) {
+      window.alert('Debes conservar al menos una cuenta.');
+      return;
+    }
+
+    setCuentas((anteriores) =>
+      anteriores.filter((cuenta) => cuenta.id !== id)
+    );
+  }
+
   // FECHA Y MES ACTUAL
   const fechaActual = new Date();
 
@@ -292,79 +383,48 @@ function App() {
     String(fechaActual.getMonth() + 1).padStart(2, '0'),
   ].join('-');
 
-  // MOVIMIENTOS DEL MES
-  const movimientosMes = movimientos.filter((movimiento) =>
-    movimiento.fecha?.startsWith(mesActual)
+  const movimientosMes = movimientos.filter((m) =>
+    m.fecha?.startsWith(mesActual)
   );
 
-  // INGRESOS DEL MES
   const ingresos = movimientosMes
-    .filter((movimiento) => movimiento.tipo === 'ingreso')
-    .reduce(
-      (total, movimiento) => total + Number(movimiento.cantidad),
-      0
-    );
+    .filter((m) => m.tipo === 'ingreso')
+    .reduce((t, m) => t + Number(m.cantidad), 0);
 
-  // GASTOS DEL MES
   const gastos = movimientosMes
-    .filter((movimiento) => movimiento.tipo === 'gasto')
-    .reduce(
-      (total, movimiento) => total + Number(movimiento.cantidad),
-      0
-    );
+    .filter((m) => m.tipo === 'gasto')
+    .reduce((t, m) => t + Number(m.cantidad), 0);
 
-  // SALDO DEL MES
   const saldo = ingresos - gastos;
 
-  // FORMATO DE EUROS
-  const formatoEuro = (cantidad) =>
-    Number(cantidad).toLocaleString('es-ES', {
+  const formatoEuro = (n) =>
+    Number(n).toLocaleString('es-ES', {
       style: 'currency',
       currency: 'EUR',
     });
 
-  // ICONOS DE CATEGORÍAS
-  const iconosCategorias = {
-    Alimentación: '🛒',
-    Transporte: '🚗',
-    Vivienda: '🏠',
-    Ocio: '🎮',
-    Estudios: '📚',
-    Salud: '💊',
-    Otros: '📦',
-  };
+  const iconosCategorias = Object.fromEntries(
+    categorias.map((c) => [c.nombre, c.icono])
+  );
 
   // FILTRAR MOVIMIENTOS
-  const movimientosFiltrados = movimientos.filter((movimiento) => {
+  const movimientosFiltrados = movimientos.filter((m) => {
     const texto = busqueda.toLowerCase();
 
     const coincideBusqueda =
-      movimiento.concepto.toLowerCase().includes(texto) ||
-      movimiento.categoria.toLowerCase().includes(texto);
-
-    const coincideTipo =
-      filtroTipo === 'todos' || movimiento.tipo === filtroTipo;
-
-    const coincideCategoria =
-      filtroCategoria === 'todas' ||
-      movimiento.categoria === filtroCategoria;
-
-    const coincideDesde =
-      !fechaDesde || movimiento.fecha >= fechaDesde;
-
-    const coincideHasta =
-      !fechaHasta || movimiento.fecha <= fechaHasta;
+      (m.concepto || '').toLowerCase().includes(texto) ||
+      (m.categoria || '').toLowerCase().includes(texto) ||
+      (m.subcategoria || '').toLowerCase().includes(texto);
 
     return (
       coincideBusqueda &&
-      coincideTipo &&
-      coincideCategoria &&
-      coincideDesde &&
-      coincideHasta
+      (filtroTipo === 'todos' || m.tipo === filtroTipo) &&
+      (filtroCategoria === 'todas' || m.categoria === filtroCategoria) &&
+      (!fechaDesde || m.fecha >= fechaDesde) &&
+      (!fechaHasta || m.fecha <= fechaHasta)
     );
   });
 
-  // LIMPIAR FILTROS
   function limpiarFiltros() {
     setBusqueda('');
     setFiltroTipo('todos');
@@ -374,35 +434,39 @@ function App() {
   }
 
   // MOSTRAR MOVIMIENTO
-  function mostrarMovimiento(movimiento) {
+  function mostrarMovimiento(m) {
     return (
-      <div className="movement" key={movimiento.id}>
+      <div className="movement" key={m.id}>
         <div className="movement-info">
           <div className="category-icon">
-            {iconosCategorias[movimiento.categoria] || '📦'}
+            {iconosCategorias[m.categoria] || '📦'}
           </div>
 
           <div className="movement-details">
-            <strong>{movimiento.categoria}</strong>
-            <span>{movimiento.concepto}</span>
-            <small>{movimiento.fecha}</small>
+            <strong>{m.categoria}</strong>
+            <span>{m.concepto}</span>
+
+            {m.subcategoria && <small>{m.subcategoria}</small>}
+
+            <small>
+              {cuentas.find((c) => c.id === m.cuentaId)?.nombre ||
+                'Cuenta principal'}
+            </small>
+
+            <small>{m.fecha}</small>
           </div>
         </div>
 
         <div className="movement-actions">
-          <strong
-            className={
-              movimiento.tipo === 'ingreso' ? 'income' : 'expense'
-            }
-          >
-            {movimiento.tipo === 'ingreso' ? '+' : '-'}
-            {formatoEuro(movimiento.cantidad)}
+          <strong className={m.tipo === 'ingreso' ? 'income' : 'expense'}>
+            {m.tipo === 'ingreso' ? '+' : '-'}
+            {formatoEuro(m.cantidad)}
           </strong>
 
           <button
             type="button"
             className="edit-button"
-            onClick={() => editarMovimiento(movimiento)}
+            onClick={() => editarMovimiento(m)}
           >
             Editar
           </button>
@@ -410,7 +474,7 @@ function App() {
           <button
             type="button"
             className="delete-button"
-            onClick={() => eliminarMovimiento(movimiento.id)}
+            onClick={() => eliminarMovimiento(m.id)}
           >
             Eliminar
           </button>
@@ -419,9 +483,13 @@ function App() {
     );
   }
 
+  function irA(nombre) {
+    setSeccion(nombre);
+    setMovimientoEditar(null);
+  }
+
   return (
     <div className="app">
-      {/* MENÚ LATERAL */}
       <aside className="sidebar">
         <div className="logo">
           <span className="logo-icon">€</span>
@@ -433,72 +501,65 @@ function App() {
         <nav>
           <a
             className={seccion === 'resumen' ? 'active' : ''}
-            onClick={() => {
-              setSeccion('resumen');
-              setMovimientoEditar(null);
-            }}
+            onClick={() => irA('resumen')}
           >
             <span>▦</span> Resumen
           </a>
 
           <a
             className={seccion === 'movimientos' ? 'active' : ''}
-            onClick={() => {
-              setSeccion('movimientos');
-              setMovimientoEditar(null);
-            }}
+            onClick={() => irA('movimientos')}
           >
             <span>⇄</span> Movimientos
           </a>
 
           <a
+            className={seccion === 'cuentas' ? 'active' : ''}
+            onClick={() => irA('cuentas')}
+          >
+            <span>▣</span> Cuentas
+          </a>
+
+          <a
             className={seccion === 'presupuestos' ? 'active' : ''}
-            onClick={() => {
-              setSeccion('presupuestos');
-              setMovimientoEditar(null);
-            }}
+            onClick={() => irA('presupuestos')}
           >
             <span>▤</span> Presupuestos
           </a>
 
           <a
             className={seccion === 'ahorro' ? 'active' : ''}
-            onClick={() => {
-              setSeccion('ahorro');
-              setMovimientoEditar(null);
-            }}
+            onClick={() => irA('ahorro')}
           >
             <span>◎</span> Objetivos de ahorro
           </a>
 
           <a
             className={seccion === 'estadisticas' ? 'active' : ''}
-            onClick={() => {
-              setSeccion('estadisticas');
-              setMovimientoEditar(null);
-            }}
+            onClick={() => irA('estadisticas')}
           >
             <span>▥</span> Estadísticas
           </a>
 
           <a
             className={seccion === 'recurrentes' ? 'active' : ''}
-            onClick={() => {
-              setSeccion('recurrentes');
-              setMovimientoEditar(null);
-            }}
+            onClick={() => irA('recurrentes')}
           >
             <span>↻</span> Recurrentes
           </a>
 
           <a
             className={seccion === 'calendario' ? 'active' : ''}
-            onClick={() => {
-              setSeccion('calendario');
-              setMovimientoEditar(null);
-            }}
+            onClick={() => irA('calendario')}
           >
             <span>▦</span> Calendario
+          </a>
+
+          <a
+            className={seccion === 'categorias' ? 'active' : ''}
+            onClick={() => irA('categorias')}
+          >
+            <span>▧</span> Categorías
           </a>
         </nav>
 
@@ -507,7 +568,6 @@ function App() {
         </div>
       </aside>
 
-      {/* CONTENIDO PRINCIPAL */}
       <main className="main-content">
         {/* RESUMEN */}
         {seccion === 'resumen' && (
@@ -530,16 +590,12 @@ function App() {
             <section className="stats">
               <div className="stat-card">
                 <span>Ingresos del mes</span>
-                <strong className="income">
-                  {formatoEuro(ingresos)}
-                </strong>
+                <strong className="income">{formatoEuro(ingresos)}</strong>
               </div>
 
               <div className="stat-card">
                 <span>Gastos del mes</span>
-                <strong className="expense">
-                  {formatoEuro(gastos)}
-                </strong>
+                <strong className="expense">{formatoEuro(gastos)}</strong>
               </div>
 
               <div className="stat-card">
@@ -554,6 +610,8 @@ function App() {
                 movimientoEditar={movimientoEditar}
                 onGuardarEdicion={guardarEdicion}
                 onCancelarEdicion={() => setMovimientoEditar(null)}
+                categorias={categorias}
+                cuentas={cuentas}
               />
 
               <section className="panel">
@@ -562,10 +620,7 @@ function App() {
 
                   <button
                     className="text-button"
-                    onClick={() => {
-                      setSeccion('movimientos');
-                      setMovimientoEditar(null);
-                    }}
+                    onClick={() => irA('movimientos')}
                   >
                     Ver todos
                   </button>
@@ -602,6 +657,8 @@ function App() {
               movimientoEditar={movimientoEditar}
               onGuardarEdicion={guardarEdicion}
               onCancelarEdicion={() => setMovimientoEditar(null)}
+              categorias={categorias}
+              cuentas={cuentas}
             />
 
             <section className="movement-summary">
@@ -625,9 +682,7 @@ function App() {
                   </span>
                 </div>
 
-                <strong className="income">
-                  {formatoEuro(ingresos)}
-                </strong>
+                <strong className="income">{formatoEuro(ingresos)}</strong>
                 <small>Dinero que has recibido</small>
               </div>
 
@@ -639,9 +694,7 @@ function App() {
                   </span>
                 </div>
 
-                <strong className="expense">
-                  {formatoEuro(gastos)}
-                </strong>
+                <strong className="expense">{formatoEuro(gastos)}</strong>
                 <small>Dinero que has gastado</small>
               </div>
             </section>
@@ -650,10 +703,7 @@ function App() {
               <div className="panel-heading">
                 <h3>Buscar y filtrar</h3>
 
-                <button
-                  className="text-button"
-                  onClick={limpiarFiltros}
-                >
+                <button className="text-button" onClick={limpiarFiltros}>
                   Limpiar filtros
                 </button>
               </div>
@@ -685,15 +735,13 @@ function App() {
                   <label>Categoría</label>
                   <select
                     value={filtroCategoria}
-                    onChange={(e) =>
-                      setFiltroCategoria(e.target.value)
-                    }
+                    onChange={(e) => setFiltroCategoria(e.target.value)}
                   >
                     <option value="todas">Todas las categorías</option>
 
-                    {Object.keys(iconosCategorias).map((categoria) => (
-                      <option key={categoria} value={categoria}>
-                        {categoria}
+                    {categorias.map((c) => (
+                      <option key={c.id} value={c.nombre}>
+                        {c.nombre}
                       </option>
                     ))}
                   </select>
@@ -738,12 +786,23 @@ function App() {
           </>
         )}
 
+        {/* CUENTAS FINANCIERAS */}
+        {seccion === 'cuentas' && (
+          <Cuentas
+            cuentas={cuentas}
+            movimientos={movimientos}
+            onGuardar={guardarCuenta}
+            onEliminar={eliminarCuenta}
+          />
+        )}
+
         {/* PRESUPUESTOS */}
         {seccion === 'presupuestos' && (
           <Presupuestos
             movimientos={movimientos}
             presupuestos={presupuestos}
             onCambiarPresupuesto={cambiarPresupuesto}
+            categorias={categorias}
           />
         )}
 
@@ -758,7 +817,10 @@ function App() {
 
         {/* ESTADÍSTICAS */}
         {seccion === 'estadisticas' && (
-          <Estadisticas movimientos={movimientos} />
+          <Estadisticas
+            movimientos={movimientos}
+            categorias={categorias}
+          />
         )}
 
         {/* RECURRENTES */}
@@ -767,7 +829,9 @@ function App() {
             recurrentes={recurrentes}
             onGuardar={guardarRecurrente}
             onEliminar={eliminarRecurrente}
-            onPausar={pausarRecurrente}
+            onAlternar={pausarRecurrente}
+            categorias={categorias}
+            cuentas={cuentas}
           />
         )}
 
@@ -776,6 +840,15 @@ function App() {
           <Calendario
             movimientos={movimientos}
             recurrentes={recurrentes}
+          />
+        )}
+
+        {/* CATEGORÍAS */}
+        {seccion === 'categorias' && (
+          <Categorias
+            categorias={categorias}
+            onGuardar={guardarCategoria}
+            onEliminar={eliminarCategoria}
           />
         )}
       </main>

@@ -1,21 +1,61 @@
+import { useState, useEffect } from 'react';
 
 function Movimientos({
   onAgregar,
   movimientoEditar,
   onGuardarEdicion,
   onCancelarEdicion,
+  categorias = [],
+  cuentas = [],
 }) {
+  const [categoriaSeleccionada, setCategoriaSeleccionada] = useState(
+    movimientoEditar?.categoria ?? categorias[0]?.nombre ?? ''
+  );
+
+  const [subcategoriaSeleccionada, setSubcategoriaSeleccionada] =
+    useState(movimientoEditar?.subcategoria ?? '');
+
+  const [cuentaSeleccionada, setCuentaSeleccionada] = useState(
+    movimientoEditar?.cuentaId ?? cuentas[0]?.id ?? ''
+  );
+
+  useEffect(() => {
+    setCategoriaSeleccionada(
+      movimientoEditar?.categoria ?? categorias[0]?.nombre ?? ''
+    );
+
+    setSubcategoriaSeleccionada(movimientoEditar?.subcategoria ?? '');
+
+    setCuentaSeleccionada(
+      movimientoEditar?.cuentaId ?? cuentas[0]?.id ?? ''
+    );
+  }, [movimientoEditar, categorias, cuentas]);
+
+  const categoriaActual = categorias.find(
+    (categoria) => categoria.nombre === categoriaSeleccionada
+  );
+
+  const subcategoriasDisponibles =
+    categoriaActual?.subcategorias || [];
+
   function handleSubmit(event) {
     event.preventDefault();
 
     const formulario = event.currentTarget;
     const elementos = formulario.elements;
 
+    if (!cuentaSeleccionada) {
+      alert('Selecciona una cuenta financiera.');
+      return;
+    }
+
     const movimiento = {
       id: movimientoEditar ? movimientoEditar.id : Date.now(),
       tipo: elementos.tipo.value,
       concepto: elementos.concepto.value.trim(),
-      categoria: elementos.categoria.value,
+      categoria: categoriaSeleccionada,
+      subcategoria: subcategoriaSeleccionada,
+      cuentaId: cuentaSeleccionada,
       cantidad: Number(elementos.cantidad.value),
       fecha: elementos.fecha.value,
     };
@@ -27,6 +67,9 @@ function Movimientos({
     }
 
     formulario.reset();
+    setCategoriaSeleccionada(categorias[0]?.nombre ?? '');
+    setSubcategoriaSeleccionada('');
+    setCuentaSeleccionada(cuentas[0]?.id ?? '');
   }
 
   return (
@@ -58,20 +101,63 @@ function Movimientos({
           required
         />
 
+        <label>Cuenta financiera</label>
+        <select
+          name="cuenta"
+          value={cuentaSeleccionada}
+          onChange={(event) =>
+            setCuentaSeleccionada(event.target.value)
+          }
+          required
+        >
+          <option value="">Selecciona una cuenta</option>
+
+          {cuentas.map((cuenta) => (
+            <option key={cuenta.id} value={cuenta.id}>
+              {cuenta.icono || '💳'} {cuenta.nombre}
+            </option>
+          ))}
+        </select>
+
         <label>Categoría</label>
         <select
           name="categoria"
-          defaultValue={movimientoEditar?.categoria ?? 'Alimentación'}
+          value={categoriaSeleccionada}
+          onChange={(event) => {
+            setCategoriaSeleccionada(event.target.value);
+            setSubcategoriaSeleccionada('');
+          }}
           required
         >
-          <option value="Alimentación">Alimentación</option>
-          <option value="Transporte">Transporte</option>
-          <option value="Vivienda">Vivienda</option>
-          <option value="Ocio">Ocio</option>
-          <option value="Estudios">Estudios</option>
-          <option value="Salud">Salud</option>
-          <option value="Otros">Otros</option>
+          <option value="">Selecciona una categoría</option>
+
+          {categorias.map((categoria) => (
+            <option key={categoria.id} value={categoria.nombre}>
+              {categoria.icono} {categoria.nombre}
+            </option>
+          ))}
         </select>
+
+        {subcategoriasDisponibles.length > 0 && (
+          <>
+            <label>Subcategoría</label>
+            <select
+              name="subcategoria"
+              value={subcategoriaSeleccionada}
+              onChange={(event) =>
+                setSubcategoriaSeleccionada(event.target.value)
+              }
+            >
+              <option value="">Sin subcategoría</option>
+
+              {subcategoriasDisponibles.map((subcategoria) => (
+                <option key={subcategoria} value={subcategoria}>
+                  {subcategoria}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
 
         <label>Importe (€)</label>
         <input
@@ -88,7 +174,10 @@ function Movimientos({
         <input
           name="fecha"
           type="date"
-          defaultValue={movimientoEditar?.fecha ?? ''}
+          defaultValue={
+            movimientoEditar?.fecha ??
+            new Date().toISOString().slice(0, 10)
+          }
           required
         />
 

@@ -1,46 +1,46 @@
 
 import { useState, useEffect } from 'react';
 import './App.css';
+
 import Movimientos from './components/Movimientos';
 import Presupuestos from './components/Presupuestos';
 import Ahorro from './components/Ahorro';
 import Estadisticas from './components/Estadisticas';
+import Recurrents from './components/Recurrents';
+import Calendario from './components/Calendario';
+
+function leerLocalStorage(clave, valorInicial) {
+  try {
+    const guardado = localStorage.getItem(clave);
+    return guardado ? JSON.parse(guardado) : valorInicial;
+  } catch {
+    return valorInicial;
+  }
+}
 
 function App() {
-  // MOVIMIENTOS GUARDADOS
-  const [movimientos, setMovimientos] = useState(() => {
-    try {
-      const guardados = localStorage.getItem('mis-finanzas-movimientos');
-      return guardados ? JSON.parse(guardados) : [];
-    } catch {
-      return [];
-    }
-  });
+  // DATOS GUARDADOS
+  const [movimientos, setMovimientos] = useState(() =>
+    leerLocalStorage('mis-finanzas-movimientos', [])
+  );
 
-  // PRESUPUESTOS GUARDADOS
-  const [presupuestos, setPresupuestos] = useState(() => {
-    try {
-      const guardados = localStorage.getItem('mis-finanzas-presupuestos');
-      return guardados ? JSON.parse(guardados) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [presupuestos, setPresupuestos] = useState(() =>
+    leerLocalStorage('mis-finanzas-presupuestos', {})
+  );
 
-  // OBJETIVOS DE AHORRO GUARDADOS
-  const [objetivos, setObjetivos] = useState(() => {
-    try {
-      const guardados = localStorage.getItem('mis-finanzas-objetivos');
-      return guardados ? JSON.parse(guardados) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [objetivos, setObjetivos] = useState(() =>
+    leerLocalStorage('mis-finanzas-objetivos', [])
+  );
 
-  const [movimientoEditar, setMovimientoEditar] = useState(null);
+  const [recurrentes, setRecurrentes] = useState(() =>
+    leerLocalStorage('mis-finanzas-recurrentes', [])
+  );
+
+  // NAVEGACIÓN
   const [seccion, setSeccion] = useState('resumen');
+  const [movimientoEditar, setMovimientoEditar] = useState(null);
 
-  // FILTROS
+  // FILTROS DE MOVIMIENTOS
   const [busqueda, setBusqueda] = useState('');
   const [filtroTipo, setFiltroTipo] = useState('todos');
   const [filtroCategoria, setFiltroCategoria] = useState('todas');
@@ -69,12 +69,110 @@ function App() {
     );
   }, [objetivos]);
 
+  useEffect(() => {
+    localStorage.setItem(
+      'mis-finanzas-recurrentes',
+      JSON.stringify(recurrentes)
+    );
+  }, [recurrentes]);
+
+  // PROCESAR MOVIMIENTOS RECURRENTES VENCIDOS AL ABRIR LA APP
+  useEffect(() => {
+    const hoy = new Date();
+    hoy.setHours(0, 0, 0, 0);
+
+    const movimientosNuevos = [];
+    const recurrentesActualizados = recurrentes.map((recurrente) => {
+      if (
+        recurrente.pausada ||
+        recurrente.activa === false ||
+        !recurrente.proximaFecha
+      ) {
+        return recurrente;
+      }
+
+      let fecha = new Date(`${recurrente.proximaFecha}T00:00:00`);
+      let limite = 0;
+
+      while (fecha <= hoy && limite < 500) {
+        const fechaTexto = [
+          fecha.getFullYear(),
+          String(fecha.getMonth() + 1).padStart(2, '0'),
+          String(fecha.getDate()).padStart(2, '0'),
+        ].join('-');
+
+        const idMovimiento = `recurrente-${recurrente.id}-${fechaTexto}`;
+
+        const yaExiste =
+          movimientos.some((m) => m.id === idMovimiento) ||
+          movimientosNuevos.some((m) => m.id === idMovimiento);
+
+        if (!yaExiste) {
+          movimientosNuevos.push({
+            id: idMovimiento,
+            tipo: recurrente.tipo,
+            concepto: recurrente.concepto,
+            categoria: recurrente.categoria,
+            cantidad: Number(recurrente.cantidad),
+            fecha: fechaTexto,
+            recurrente: true,
+          });
+        }
+
+        if (recurrente.frecuencia === 'semanal') {
+          fecha.setDate(fecha.getDate() + 7);
+        } else if (recurrente.frecuencia === 'anual') {
+          fecha.setFullYear(fecha.getFullYear() + 1);
+        } else {
+          const diaOriginal = fecha.getDate();
+          fecha.setDate(1);
+          fecha.setMonth(fecha.getMonth() + 1);
+
+          const ultimoDia = new Date(
+            fecha.getFullYear(),
+            fecha.getMonth() + 1,
+            0
+          ).getDate();
+
+          fecha.setDate(Math.min(diaOriginal, ultimoDia));
+        }
+
+        limite++;
+      }
+
+      const proximaFecha = [
+        fecha.getFullYear(),
+        String(fecha.getMonth() + 1).padStart(2, '0'),
+        String(fecha.getDate()).padStart(2, '0'),
+      ].join('-');
+
+      return {
+        ...recurrente,
+        proximaFecha,
+      };
+    });
+
+    if (movimientosNuevos.length > 0) {
+      setMovimientos((anteriores) => [
+        ...movimientosNuevos,
+        ...anteriores,
+      ]);
+    }
+
+    if (
+      JSON.stringify(recurrentesActualizados) !==
+      JSON.stringify(recurrentes)
+    ) {
+      setRecurrentes(recurrentesActualizados);
+    }
+  }, []);
+
   // AÑADIR MOVIMIENTO
   function agregarMovimiento(movimiento) {
     setMovimientos((anteriores) => [movimiento, ...anteriores]);
   }
 
-  // GUARDAR EDICIÓN
+  // GUARDAR EDICIÓN DE MOVIMIENTO
   function guardarEdicion(movimientoActualizado) {
     setMovimientos((anteriores) =>
       anteriores.map((movimiento) =>
@@ -104,7 +202,7 @@ function App() {
     }
   }
 
-  // ABRIR EDICIÓN SIN CAMBIAR DE SECCIÓN
+  // EDITAR MOVIMIENTO SIN CAMBIAR DE SECCIÓN
   function editarMovimiento(movimiento) {
     setMovimientoEditar(movimiento);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -143,6 +241,49 @@ function App() {
     );
   }
 
+  // GUARDAR RECURRENTE
+  function guardarRecurrente(recurrente) {
+    setRecurrentes((anteriores) => {
+      const existe = anteriores.some((r) => r.id === recurrente.id);
+
+      if (existe) {
+        return anteriores.map((r) =>
+          r.id === recurrente.id ? recurrente : r
+        );
+      }
+
+      return [...anteriores, recurrente];
+    });
+  }
+
+  // ELIMINAR RECURRENTE
+  function eliminarRecurrente(id) {
+    const confirmar = window.confirm(
+      '¿Seguro que quieres eliminar este movimiento recurrente?'
+    );
+
+    if (confirmar) {
+      setRecurrentes((anteriores) =>
+        anteriores.filter((r) => r.id !== id)
+      );
+    }
+  }
+
+  // PAUSAR O REACTIVAR RECURRENTE
+  function pausarRecurrente(id) {
+    setRecurrentes((anteriores) =>
+      anteriores.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              pausada: !r.pausada,
+              activa: r.pausada,
+            }
+          : r
+      )
+    );
+  }
+
   // FECHA Y MES ACTUAL
   const fechaActual = new Date();
 
@@ -152,11 +293,11 @@ function App() {
   ].join('-');
 
   // MOVIMIENTOS DEL MES
-  const movimientosMes = movimientos.filter(
-    (movimiento) => movimiento.fecha?.startsWith(mesActual)
+  const movimientosMes = movimientos.filter((movimiento) =>
+    movimiento.fecha?.startsWith(mesActual)
   );
 
-  // INGRESOS
+  // INGRESOS DEL MES
   const ingresos = movimientosMes
     .filter((movimiento) => movimiento.tipo === 'ingreso')
     .reduce(
@@ -164,7 +305,7 @@ function App() {
       0
     );
 
-  // GASTOS
+  // GASTOS DEL MES
   const gastos = movimientosMes
     .filter((movimiento) => movimiento.tipo === 'gasto')
     .reduce(
@@ -172,7 +313,7 @@ function App() {
       0
     );
 
-  // SALDO
+  // SALDO DEL MES
   const saldo = ingresos - gastos;
 
   // FORMATO DE EUROS
@@ -339,6 +480,26 @@ function App() {
           >
             <span>▥</span> Estadísticas
           </a>
+
+          <a
+            className={seccion === 'recurrentes' ? 'active' : ''}
+            onClick={() => {
+              setSeccion('recurrentes');
+              setMovimientoEditar(null);
+            }}
+          >
+            <span>↻</span> Recurrentes
+          </a>
+
+          <a
+            className={seccion === 'calendario' ? 'active' : ''}
+            onClick={() => {
+              setSeccion('calendario');
+              setMovimientoEditar(null);
+            }}
+          >
+            <span>▦</span> Calendario
+          </a>
         </nav>
 
         <div className="sidebar-footer">
@@ -436,7 +597,6 @@ function App() {
               <span className="avatar">A</span>
             </header>
 
-            {/* FORMULARIO DE ALTA Y EDICIÓN */}
             <Movimientos
               onAgregar={agregarMovimiento}
               movimientoEditar={movimientoEditar}
@@ -525,7 +685,9 @@ function App() {
                   <label>Categoría</label>
                   <select
                     value={filtroCategoria}
-                    onChange={(e) => setFiltroCategoria(e.target.value)}
+                    onChange={(e) =>
+                      setFiltroCategoria(e.target.value)
+                    }
                   >
                     <option value="todas">Todas las categorías</option>
 
@@ -597,6 +759,24 @@ function App() {
         {/* ESTADÍSTICAS */}
         {seccion === 'estadisticas' && (
           <Estadisticas movimientos={movimientos} />
+        )}
+
+        {/* RECURRENTES */}
+        {seccion === 'recurrentes' && (
+          <Recurrents
+            recurrentes={recurrentes}
+            onGuardar={guardarRecurrente}
+            onEliminar={eliminarRecurrente}
+            onPausar={pausarRecurrente}
+          />
+        )}
+
+        {/* CALENDARIO */}
+        {seccion === 'calendario' && (
+          <Calendario
+            movimientos={movimientos}
+            recurrentes={recurrentes}
+          />
         )}
       </main>
     </div>

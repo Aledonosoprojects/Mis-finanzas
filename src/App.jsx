@@ -1,5 +1,4 @@
-
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import './App.css';
 
 import Movimientos from './components/Movimientos';
@@ -10,6 +9,23 @@ import Recurrents from './components/Recurrents';
 import Calendario from './components/Calendario';
 import Categorias from './components/Categorias';
 import Cuentas from './components/Cuentas';
+
+import { supabase } from './lib/supabase';
+
+import {
+  cargarDatosUsuario,
+  guardarMovimientoDB,
+  eliminarMovimientoDB,
+  guardarPresupuestoDB,
+  guardarObjetivoDB,
+  eliminarObjetivoDB,
+  guardarRecurrenteDB,
+  eliminarRecurrenteDB,
+  guardarCategoriaDB,
+  eliminarCategoriaDB,
+  guardarCuentaDB,
+  eliminarCuentaDB,
+} from './lib/finanzasSupabase';
 
 const categoriasIniciales = [
   { id: 'alimentacion', nombre: 'Alimentación', icono: '🛒', subcategorias: [] },
@@ -29,43 +45,19 @@ const cuentaPrincipalInicial = {
   icono: '🏦',
 };
 
-function leerLocalStorage(clave, valorInicial) {
-  try {
-    const guardado = localStorage.getItem(clave);
-    return guardado ? JSON.parse(guardado) : valorInicial;
-  } catch {
-    return valorInicial;
-  }
-}
-
 function App() {
-  const [movimientos, setMovimientos] = useState(() =>
-    leerLocalStorage('mis-finanzas-movimientos', [])
-  );
+  const [movimientos, setMovimientos] = useState([]);
+  const [presupuestos, setPresupuestos] = useState({});
+  const [objetivos, setObjetivos] = useState([]);
+  const [recurrentes, setRecurrentes] = useState([]);
+  const [categorias, setCategorias] = useState([]);
+  const [cuentas, setCuentas] = useState([]);
 
-  const [presupuestos, setPresupuestos] = useState(() =>
-    leerLocalStorage('mis-finanzas-presupuestos', {})
-  );
+  const [userId, setUserId] = useState(null);
+  const [datosCargados, setDatosCargados] = useState(false);
+  const [errorCarga, setErrorCarga] = useState('');
 
-  const [objetivos, setObjetivos] = useState(() =>
-    leerLocalStorage('mis-finanzas-objetivos', [])
-  );
-
-  const [recurrentes, setRecurrentes] = useState(() =>
-    leerLocalStorage('mis-finanzas-recurrentes', [])
-  );
-
-  const [categorias, setCategorias] = useState(() =>
-    leerLocalStorage('mis-finanzas-categorias', categoriasIniciales)
-  );
-
-  const [cuentas, setCuentas] = useState(() => {
-    const guardadas = leerLocalStorage('mis-finanzas-cuentas', null);
-
-    return Array.isArray(guardadas) && guardadas.length > 0
-      ? guardadas
-      : [cuentaPrincipalInicial];
-  });
+  const procesadosRef = useRef(false);
 
   const [seccion, setSeccion] = useState('resumen');
   const [movimientoEditar, setMovimientoEditar] = useState(null);
@@ -76,177 +68,204 @@ function App() {
   const [fechaDesde, setFechaDesde] = useState('');
   const [fechaHasta, setFechaHasta] = useState('');
 
-  // GUARDAR DATOS AUTOMÁTICAMENTE
+  // CARGAR LOS DATOS DEL USUARIO DESDE SUPABASE
   useEffect(() => {
-    localStorage.setItem(
-      'mis-finanzas-movimientos',
-      JSON.stringify(movimientos)
-    );
-  }, [movimientos]);
+    let activo = true;
 
-  useEffect(() => {
-    localStorage.setItem(
-      'mis-finanzas-presupuestos',
-      JSON.stringify(presupuestos)
-    );
-  }, [presupuestos]);
+    async function cargar() {
+      try {
+        const { data: { user }, error } = await supabase.auth.getUser();
 
-  useEffect(() => {
-    localStorage.setItem(
-      'mis-finanzas-objetivos',
-      JSON.stringify(objetivos)
-    );
-  }, [objetivos]);
+        if (error) throw error;
+        if (!user) throw new Error('No hay una sesión activa.');
 
-  useEffect(() => {
-    localStorage.setItem(
-      'mis-finanzas-recurrentes',
-      JSON.stringify(recurrentes)
-    );
-  }, [recurrentes]);
+        const datos = await cargarDatosUsuario(user.id, {
+          cuentaPrincipalInicial,
+          categoriasIniciales,
+        });
 
-  useEffect(() => {
-    localStorage.setItem(
-      'mis-finanzas-categorias',
-      JSON.stringify(categorias)
-    );
-  }, [categorias]);
+        if (!activo) return;
 
-  useEffect(() => {
-    localStorage.setItem(
-      'mis-finanzas-cuentas',
-      JSON.stringify(cuentas)
-    );
-  }, [cuentas]);
+        setUserId(user.id);
+        setMovimientos(datos.movimientos || []);
+        setPresupuestos(datos.presupuestos || {});
+        setObjetivos(datos.objetivos || []);
+        setRecurrentes(datos.recurrentes || []);
+        setCategorias(datos.categorias || []);
+        setCuentas(datos.cuentas || []);
+        setDatosCargados(true);
+      } catch (error) {
+        console.error('Error cargando los datos:', error);
+        if (activo) {
+          setErrorCarga(
+            'No se han podido cargar tus datos. Comprueba tu conexión e inténtalo de nuevo.'
+          );
+        }
+      }
+    }
 
-  // ASIGNAR UNA CUENTA PREDETERMINADA A LOS REGISTROS ANTIGUOS
-  useEffect(() => {
-    setMovimientos((anteriores) =>
-      anteriores.map((movimiento) =>
-        movimiento.cuentaId
-          ? movimiento
-          : {
-              ...movimiento,
-              cuentaId: 'cuenta-principal',
-            }
-      )
-    );
+    cargar();
 
-    setRecurrentes((anteriores) =>
-      anteriores.map((recurrente) =>
-        recurrente.cuentaId
-          ? recurrente
-          : {
-              ...recurrente,
-              cuentaId: 'cuenta-principal',
-            }
-      )
-    );
+    return () => {
+      activo = false;
+    };
   }, []);
 
-  // PROCESAR MOVIMIENTOS RECURRENTES VENCIDOS
+  // PROCESAR RECURRENTES VENCIDOS Y GUARDARLOS EN SUPABASE
   useEffect(() => {
-    const hoy = new Date();
-    hoy.setHours(0, 0, 0, 0);
+    if (!datosCargados || !userId || procesadosRef.current) return;
 
-    const nuevos = [];
+    procesadosRef.current = true;
 
-    const actualizados = recurrentes.map((r) => {
-      if (r.pausada || r.activa === false || !r.proximaFecha) {
-        return r;
-      }
+    async function procesarRecurrentes() {
+      try {
+        const hoy = new Date();
+        hoy.setHours(0, 0, 0, 0);
 
-      const fecha = new Date(`${r.proximaFecha}T00:00:00`);
-      let limite = 0;
+        let movimientosActuales = [...movimientos];
+        let recurrentesActuales = [...recurrentes];
+        let cambiosMovimientos = false;
+        let cambiosRecurrentes = false;
 
-      while (fecha <= hoy && limite < 500) {
-        const fechaTexto = [
-          fecha.getFullYear(),
-          String(fecha.getMonth() + 1).padStart(2, '0'),
-          String(fecha.getDate()).padStart(2, '0'),
-        ].join('-');
+        for (const r of recurrentesActuales) {
+          if (r.pausada || r.activa === false || !r.proximaFecha) {
+            continue;
+          }
 
-        const id = `recurrente-${r.id}-${fechaTexto}`;
+          const fecha = new Date(`${r.proximaFecha}T00:00:00`);
+          let limite = 0;
 
-        if (
-          !movimientos.some((m) => m.id === id) &&
-          !nuevos.some((m) => m.id === id)
-        ) {
-          nuevos.push({
-            id,
-            tipo: r.tipo,
-            concepto: r.concepto,
-            categoria: r.categoria,
-            subcategoria: r.subcategoria || '',
-            cantidad: Number(r.cantidad),
-            fecha: fechaTexto,
-            recurrente: true,
-            cuentaId: r.cuentaId || 'cuenta-principal',
-          });
-        }
+          while (fecha <= hoy && limite < 500) {
+            const fechaTexto = [
+              fecha.getFullYear(),
+              String(fecha.getMonth() + 1).padStart(2, '0'),
+              String(fecha.getDate()).padStart(2, '0'),
+            ].join('-');
 
-        if (r.frecuencia === 'semanal') {
-          fecha.setDate(fecha.getDate() + 7);
-        } else if (r.frecuencia === 'anual') {
-          fecha.setFullYear(fecha.getFullYear() + 1);
-        } else {
-          const dia = fecha.getDate();
-          fecha.setDate(1);
-          fecha.setMonth(fecha.getMonth() + 1);
+            const id = `recurrente-${r.id}-${fechaTexto}`;
 
-          const ultimo = new Date(
+            const existe = movimientosActuales.some(
+              (m) => String(m.id) === String(id)
+            );
+
+            if (!existe) {
+              const nuevo = {
+                id,
+                tipo: r.tipo,
+                concepto: r.concepto,
+                categoria: r.categoria,
+                subcategoria: r.subcategoria || '',
+                cantidad: Number(r.cantidad),
+                fecha: fechaTexto,
+                recurrente: true,
+                cuentaId: r.cuentaId || 'cuenta-principal',
+              };
+
+              await guardarMovimientoDB(userId, nuevo);
+              movimientosActuales = [nuevo, ...movimientosActuales];
+              cambiosMovimientos = true;
+            }
+
+            if (r.frecuencia === 'semanal') {
+              fecha.setDate(fecha.getDate() + 7);
+            } else if (r.frecuencia === 'anual') {
+              fecha.setFullYear(fecha.getFullYear() + 1);
+            } else {
+              const dia = fecha.getDate();
+              fecha.setDate(1);
+              fecha.setMonth(fecha.getMonth() + 1);
+
+              const ultimo = new Date(
+                fecha.getFullYear(),
+                fecha.getMonth() + 1,
+                0
+              ).getDate();
+
+              fecha.setDate(Math.min(dia, ultimo));
+            }
+
+            limite++;
+          }
+
+          const proximaFecha = [
             fecha.getFullYear(),
-            fecha.getMonth() + 1,
-            0
-          ).getDate();
+            String(fecha.getMonth() + 1).padStart(2, '0'),
+            String(fecha.getDate()).padStart(2, '0'),
+          ].join('-');
 
-          fecha.setDate(Math.min(dia, ultimo));
+          if (proximaFecha !== r.proximaFecha) {
+            const actualizado = { ...r, proximaFecha };
+
+            await guardarRecurrenteDB(userId, actualizado);
+
+            recurrentesActuales = recurrentesActuales.map((item) =>
+              item.id === r.id ? actualizado : item
+            );
+
+            cambiosRecurrentes = true;
+          }
         }
 
-        limite++;
+        if (cambiosMovimientos) setMovimientos(movimientosActuales);
+        if (cambiosRecurrentes) setRecurrentes(recurrentesActuales);
+      } catch (error) {
+        console.error('Error procesando recurrentes:', error);
+        window.alert(
+          'No se han podido actualizar algunos movimientos recurrentes. Vuelve a intentarlo más tarde.'
+        );
       }
-
-      const proximaFecha = [
-        fecha.getFullYear(),
-        String(fecha.getMonth() + 1).padStart(2, '0'),
-        String(fecha.getDate()).padStart(2, '0'),
-      ].join('-');
-
-      return { ...r, proximaFecha };
-    });
-
-    if (nuevos.length) {
-      setMovimientos((anteriores) => [...nuevos, ...anteriores]);
     }
 
-    if (JSON.stringify(actualizados) !== JSON.stringify(recurrentes)) {
-      setRecurrentes(actualizados);
-    }
+    procesarRecurrentes();
+  }, [datosCargados, userId]);
 
-    // Se ejecuta una sola vez al iniciar la aplicación.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // MOSTRAR ERRORES DE GUARDADO
+  function mostrarError(error) {
+    console.error('Error guardando datos:', error);
+    window.alert(
+      'No se ha podido guardar el cambio en la nube. Comprueba tu conexión e inténtalo de nuevo.'
+    );
+  }
 
   // MOVIMIENTOS
-  function agregarMovimiento(m) {
-    setMovimientos((a) => [m, ...a]);
+  async function agregarMovimiento(m) {
+    try {
+      const movimiento = {
+        ...m,
+        cuentaId: m.cuentaId || 'cuenta-principal',
+      };
+
+      await guardarMovimientoDB(userId, movimiento);
+      setMovimientos((a) => [movimiento, ...a]);
+    } catch (error) {
+      mostrarError(error);
+    }
   }
 
-  function guardarEdicion(m) {
-    setMovimientos((a) =>
-      a.map((x) => (x.id === m.id ? m : x))
-    );
-
-    setMovimientoEditar(null);
+  async function guardarEdicion(m) {
+    try {
+      await guardarMovimientoDB(userId, m);
+      setMovimientos((a) =>
+        a.map((x) => (String(x.id) === String(m.id) ? m : x))
+      );
+      setMovimientoEditar(null);
+    } catch (error) {
+      mostrarError(error);
+    }
   }
 
-  function eliminarMovimiento(id) {
-    if (window.confirm('¿Seguro que quieres eliminar este movimiento?')) {
-      setMovimientos((a) => a.filter((m) => m.id !== id));
+  async function eliminarMovimiento(id) {
+    if (!window.confirm('¿Seguro que quieres eliminar este movimiento?')) return;
 
-      if (movimientoEditar?.id === id) {
+    try {
+      await eliminarMovimientoDB(userId, id);
+      setMovimientos((a) => a.filter((m) => String(m.id) !== String(id)));
+
+      if (String(movimientoEditar?.id) === String(id)) {
         setMovimientoEditar(null);
       }
+    } catch (error) {
+      mostrarError(error);
     }
   }
 
@@ -256,73 +275,118 @@ function App() {
   }
 
   // PRESUPUESTOS
-  function cambiarPresupuesto(mes, categoria, cantidad) {
-    setPresupuestos((a) => ({
-      ...a,
-      [mes]: {
-        ...a[mes],
-        [categoria]: cantidad,
-      },
-    }));
-  }
+  async function cambiarPresupuesto(mes, categoria, cantidad) {
+    try {
+      await guardarPresupuestoDB(userId, mes, categoria, cantidad);
 
-  // OBJETIVOS DE AHORRO
-  function guardarObjetivo(o) {
-    setObjetivos((a) =>
-      a.some((x) => x.id === o.id)
-        ? a.map((x) => (x.id === o.id ? o : x))
-        : [...a, o]
-    );
-  }
-
-  function eliminarObjetivo(id) {
-    setObjetivos((a) => a.filter((o) => o.id !== id));
-  }
-
-  // MOVIMIENTOS RECURRENTES
-  function guardarRecurrente(r) {
-    setRecurrentes((a) =>
-      a.some((x) => x.id === r.id)
-        ? a.map((x) => (x.id === r.id ? r : x))
-        : [...a, r]
-    );
-  }
-
-  function eliminarRecurrente(id) {
-    if (
-      window.confirm(
-        '¿Seguro que quieres eliminar este movimiento recurrente?'
-      )
-    ) {
-      setRecurrentes((a) => a.filter((r) => r.id !== id));
+      setPresupuestos((a) => ({
+        ...a,
+        [mes]: {
+          ...a[mes],
+          [categoria]: cantidad,
+        },
+      }));
+    } catch (error) {
+      mostrarError(error);
     }
   }
 
-  function pausarRecurrente(id) {
-    setRecurrentes((a) =>
-      a.map((r) =>
-        r.id === id
-          ? {
-              ...r,
-              pausada: !r.pausada,
-              activa: r.pausada,
-            }
-          : r
+  // OBJETIVOS DE AHORRO
+  async function guardarObjetivo(o) {
+    try {
+      await guardarObjetivoDB(userId, o);
+
+      setObjetivos((a) =>
+        a.some((x) => String(x.id) === String(o.id))
+          ? a.map((x) => (String(x.id) === String(o.id) ? o : x))
+          : [...a, o]
+      );
+    } catch (error) {
+      mostrarError(error);
+    }
+  }
+
+  async function eliminarObjetivo(id) {
+    try {
+      await eliminarObjetivoDB(userId, id);
+      setObjetivos((a) => a.filter((o) => String(o.id) !== String(id)));
+    } catch (error) {
+      mostrarError(error);
+    }
+  }
+
+  // MOVIMIENTOS RECURRENTES
+  async function guardarRecurrente(r) {
+    try {
+      const recurrente = {
+        ...r,
+        cuentaId: r.cuentaId || 'cuenta-principal',
+      };
+
+      await guardarRecurrenteDB(userId, recurrente);
+
+      setRecurrentes((a) =>
+        a.some((x) => String(x.id) === String(r.id))
+          ? a.map((x) => (String(x.id) === String(r.id) ? recurrente : x))
+          : [...a, recurrente]
+      );
+    } catch (error) {
+      mostrarError(error);
+    }
+  }
+
+  async function eliminarRecurrente(id) {
+    if (
+      !window.confirm(
+        '¿Seguro que quieres eliminar este movimiento recurrente?'
       )
-    );
+    ) return;
+
+    try {
+      await eliminarRecurrenteDB(userId, id);
+      setRecurrentes((a) => a.filter((r) => String(r.id) !== String(id)));
+    } catch (error) {
+      mostrarError(error);
+    }
+  }
+
+  async function pausarRecurrente(id) {
+    const actual = recurrentes.find((r) => String(r.id) === String(id));
+    if (!actual) return;
+
+    const actualizado = {
+      ...actual,
+      pausada: !actual.pausada,
+      activa: Boolean(actual.pausada),
+    };
+
+    try {
+      await guardarRecurrenteDB(userId, actualizado);
+      setRecurrentes((a) =>
+        a.map((r) => String(r.id) === String(id) ? actualizado : r)
+      );
+    } catch (error) {
+      mostrarError(error);
+    }
   }
 
   // CATEGORÍAS
-  function guardarCategoria(categoria) {
-    setCategorias((a) =>
-      a.some((x) => x.id === categoria.id)
-        ? a.map((x) => (x.id === categoria.id ? categoria : x))
-        : [...a, categoria]
-    );
+  async function guardarCategoria(categoria) {
+    try {
+      await guardarCategoriaDB(userId, categoria);
+
+      setCategorias((a) =>
+        a.some((x) => String(x.id) === String(categoria.id))
+          ? a.map((x) => String(x.id) === String(categoria.id) ? categoria : x)
+          : [...a, categoria]
+      );
+    } catch (error) {
+      mostrarError(error);
+    }
   }
 
-  function eliminarCategoria(id) {
-    const categoria = categorias.find((c) => c.id === id);
+  async function eliminarCategoria(id) {
+    const categoria = categorias.find((c) => String(c.id) === String(id));
 
     const usada =
       movimientos.some((m) => m.categoria === categoria?.nombre) ||
@@ -335,27 +399,38 @@ function App() {
       return;
     }
 
-    if (window.confirm('¿Seguro que quieres eliminar esta categoría?')) {
-      setCategorias((a) => a.filter((c) => c.id !== id));
+    if (!window.confirm('¿Seguro que quieres eliminar esta categoría?')) return;
+
+    try {
+      await eliminarCategoriaDB(userId, id);
+      setCategorias((a) => a.filter((c) => String(c.id) !== String(id)));
+    } catch (error) {
+      mostrarError(error);
     }
   }
 
   // CUENTAS FINANCIERAS
-  function guardarCuenta(cuenta) {
-    setCuentas((anteriores) =>
-      anteriores.some((c) => c.id === cuenta.id)
-        ? anteriores.map((c) => (c.id === cuenta.id ? cuenta : c))
-        : [...anteriores, cuenta]
-    );
+  async function guardarCuenta(cuenta) {
+    try {
+      await guardarCuentaDB(userId, cuenta);
+
+      setCuentas((a) =>
+        a.some((c) => String(c.id) === String(cuenta.id))
+          ? a.map((c) => String(c.id) === String(cuenta.id) ? cuenta : c)
+          : [...a, cuenta]
+      );
+    } catch (error) {
+      mostrarError(error);
+    }
   }
 
-  function eliminarCuenta(id) {
+  async function eliminarCuenta(id) {
     const tieneMovimientos = movimientos.some(
-      (m) => m.cuentaId === id
+      (m) => String(m.cuentaId) === String(id)
     );
 
     const tieneRecurrentes = recurrentes.some(
-      (r) => r.cuentaId === id
+      (r) => String(r.cuentaId) === String(id)
     );
 
     if (tieneMovimientos || tieneRecurrentes) {
@@ -370,8 +445,36 @@ function App() {
       return;
     }
 
-    setCuentas((anteriores) =>
-      anteriores.filter((cuenta) => cuenta.id !== id)
+    try {
+      await eliminarCuentaDB(userId, id);
+      setCuentas((a) => a.filter((c) => String(c.id) !== String(id)));
+    } catch (error) {
+      mostrarError(error);
+    }
+  }
+
+  // CARGA INICIAL
+  if (!datosCargados) {
+    return (
+      <div className="app" style={{
+        minHeight: '100vh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '30px',
+      }}>
+        <div className="panel" style={{ maxWidth: '450px', textAlign: 'center' }}>
+          <h2>{errorCarga ? 'No se han podido cargar tus datos' : 'Cargando tus finanzas...'}</h2>
+          <p>
+            {errorCarga || 'Estamos conectando con tu cuenta de forma segura.'}
+          </p>
+          {errorCarga && (
+            <button type="button" onClick={() => window.location.reload()}>
+              Volver a intentar
+            </button>
+          )}
+        </div>
+      </div>
     );
   }
 
@@ -445,14 +548,10 @@ function App() {
           <div className="movement-details">
             <strong>{m.categoria}</strong>
             <span>{m.concepto}</span>
-
             {m.subcategoria && <small>{m.subcategoria}</small>}
-
             <small>
-              {cuentas.find((c) => c.id === m.cuentaId)?.nombre ||
-                'Cuenta principal'}
+              {cuentas.find((c) => c.id === m.cuentaId)?.nombre || 'Cuenta principal'}
             </small>
-
             <small>{m.fecha}</small>
           </div>
         </div>
@@ -463,19 +562,11 @@ function App() {
             {formatoEuro(m.cantidad)}
           </strong>
 
-          <button
-            type="button"
-            className="edit-button"
-            onClick={() => editarMovimiento(m)}
-          >
+          <button type="button" className="edit-button" onClick={() => editarMovimiento(m)}>
             Editar
           </button>
 
-          <button
-            type="button"
-            className="delete-button"
-            onClick={() => eliminarMovimiento(m.id)}
-          >
+          <button type="button" className="delete-button" onClick={() => eliminarMovimiento(m.id)}>
             Eliminar
           </button>
         </div>
@@ -499,68 +590,25 @@ function App() {
         <p className="menu-label">MENÚ PRINCIPAL</p>
 
         <nav>
-          <a
-            className={seccion === 'resumen' ? 'active' : ''}
-            onClick={() => irA('resumen')}
-          >
-            <span>▦</span> Resumen
-          </a>
-
-          <a
-            className={seccion === 'movimientos' ? 'active' : ''}
-            onClick={() => irA('movimientos')}
-          >
-            <span>⇄</span> Movimientos
-          </a>
-
-          <a
-            className={seccion === 'cuentas' ? 'active' : ''}
-            onClick={() => irA('cuentas')}
-          >
-            <span>▣</span> Cuentas
-          </a>
-
-          <a
-            className={seccion === 'presupuestos' ? 'active' : ''}
-            onClick={() => irA('presupuestos')}
-          >
-            <span>▤</span> Presupuestos
-          </a>
-
-          <a
-            className={seccion === 'ahorro' ? 'active' : ''}
-            onClick={() => irA('ahorro')}
-          >
-            <span>◎</span> Objetivos de ahorro
-          </a>
-
-          <a
-            className={seccion === 'estadisticas' ? 'active' : ''}
-            onClick={() => irA('estadisticas')}
-          >
-            <span>▥</span> Estadísticas
-          </a>
-
-          <a
-            className={seccion === 'recurrentes' ? 'active' : ''}
-            onClick={() => irA('recurrentes')}
-          >
-            <span>↻</span> Recurrentes
-          </a>
-
-          <a
-            className={seccion === 'calendario' ? 'active' : ''}
-            onClick={() => irA('calendario')}
-          >
-            <span>▦</span> Calendario
-          </a>
-
-          <a
-            className={seccion === 'categorias' ? 'active' : ''}
-            onClick={() => irA('categorias')}
-          >
-            <span>▧</span> Categorías
-          </a>
+          {[
+            ['resumen', '▦', 'Resumen'],
+            ['movimientos', '⇄', 'Movimientos'],
+            ['cuentas', '▣', 'Cuentas'],
+            ['presupuestos', '▤', 'Presupuestos'],
+            ['ahorro', '◎', 'Objetivos de ahorro'],
+            ['estadisticas', '▥', 'Estadísticas'],
+            ['recurrentes', '↻', 'Recurrentes'],
+            ['calendario', '▦', 'Calendario'],
+            ['categorias', '▧', 'Categorías'],
+          ].map(([id, icono, nombre]) => (
+            <a
+              key={id}
+              className={seccion === id ? 'active' : ''}
+              onClick={() => irA(id)}
+            >
+              <span>{icono}</span> {nombre}
+            </a>
+          ))}
         </nav>
 
         <div className="sidebar-footer">
@@ -577,7 +625,6 @@ function App() {
                 <h1>Resumen</h1>
                 <p>Este es el estado de tus finanzas este mes.</p>
               </div>
-
               <span className="avatar">A</span>
             </header>
 
@@ -592,12 +639,10 @@ function App() {
                 <span>Ingresos del mes</span>
                 <strong className="income">{formatoEuro(ingresos)}</strong>
               </div>
-
               <div className="stat-card">
                 <span>Gastos del mes</span>
                 <strong className="expense">{formatoEuro(gastos)}</strong>
               </div>
-
               <div className="stat-card">
                 <span>Ahorro del mes</span>
                 <strong>{formatoEuro(saldo)}</strong>
@@ -617,11 +662,7 @@ function App() {
               <section className="panel">
                 <div className="panel-heading">
                   <h3>Últimos movimientos</h3>
-
-                  <button
-                    className="text-button"
-                    onClick={() => irA('movimientos')}
-                  >
+                  <button className="text-button" onClick={() => irA('movimientos')}>
                     Ver todos
                   </button>
                 </div>
@@ -648,7 +689,6 @@ function App() {
                 <h1>Movimientos</h1>
                 <p>Consulta y organiza todos tus ingresos y gastos.</p>
               </div>
-
               <span className="avatar">A</span>
             </header>
 
@@ -665,11 +705,8 @@ function App() {
               <div className="movement-summary-card">
                 <div className="summary-card-top">
                   <span className="summary-card-icon">⇄</span>
-                  <span className="summary-card-label">
-                    Movimientos registrados
-                  </span>
+                  <span className="summary-card-label">Movimientos registrados</span>
                 </div>
-
                 <strong>{movimientosFiltrados.length}</strong>
                 <small>Resultados de tu búsqueda</small>
               </div>
@@ -677,11 +714,8 @@ function App() {
               <div className="movement-summary-card">
                 <div className="summary-card-top">
                   <span className="summary-card-icon income-bg">↗</span>
-                  <span className="summary-card-label">
-                    Ingresos del mes
-                  </span>
+                  <span className="summary-card-label">Ingresos del mes</span>
                 </div>
-
                 <strong className="income">{formatoEuro(ingresos)}</strong>
                 <small>Dinero que has recibido</small>
               </div>
@@ -689,11 +723,8 @@ function App() {
               <div className="movement-summary-card">
                 <div className="summary-card-top">
                   <span className="summary-card-icon expense-bg">↘</span>
-                  <span className="summary-card-label">
-                    Gastos del mes
-                  </span>
+                  <span className="summary-card-label">Gastos del mes</span>
                 </div>
-
                 <strong className="expense">{formatoEuro(gastos)}</strong>
                 <small>Dinero que has gastado</small>
               </div>
@@ -702,7 +733,6 @@ function App() {
             <section className="panel filters-panel">
               <div className="panel-heading">
                 <h3>Buscar y filtrar</h3>
-
                 <button className="text-button" onClick={limpiarFiltros}>
                   Limpiar filtros
                 </button>
@@ -721,10 +751,7 @@ function App() {
 
                 <div>
                   <label>Tipo</label>
-                  <select
-                    value={filtroTipo}
-                    onChange={(e) => setFiltroTipo(e.target.value)}
-                  >
+                  <select value={filtroTipo} onChange={(e) => setFiltroTipo(e.target.value)}>
                     <option value="todos">Todos</option>
                     <option value="ingreso">Ingresos</option>
                     <option value="gasto">Gastos</option>
@@ -733,36 +760,22 @@ function App() {
 
                 <div>
                   <label>Categoría</label>
-                  <select
-                    value={filtroCategoria}
-                    onChange={(e) => setFiltroCategoria(e.target.value)}
-                  >
+                  <select value={filtroCategoria} onChange={(e) => setFiltroCategoria(e.target.value)}>
                     <option value="todas">Todas las categorías</option>
-
                     {categorias.map((c) => (
-                      <option key={c.id} value={c.nombre}>
-                        {c.nombre}
-                      </option>
+                      <option key={c.id} value={c.nombre}>{c.nombre}</option>
                     ))}
                   </select>
                 </div>
 
                 <div>
                   <label>Desde</label>
-                  <input
-                    type="date"
-                    value={fechaDesde}
-                    onChange={(e) => setFechaDesde(e.target.value)}
-                  />
+                  <input type="date" value={fechaDesde} onChange={(e) => setFechaDesde(e.target.value)} />
                 </div>
 
                 <div>
                   <label>Hasta</label>
-                  <input
-                    type="date"
-                    value={fechaHasta}
-                    onChange={(e) => setFechaHasta(e.target.value)}
-                  />
+                  <input type="date" value={fechaHasta} onChange={(e) => setFechaHasta(e.target.value)} />
                 </div>
               </div>
             </section>
@@ -786,7 +799,7 @@ function App() {
           </>
         )}
 
-        {/* CUENTAS FINANCIERAS */}
+        {/* CUENTAS */}
         {seccion === 'cuentas' && (
           <Cuentas
             cuentas={cuentas}

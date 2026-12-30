@@ -40,7 +40,7 @@ export async function cargarDatosUsuario(userId, datosIniciales = {}) {
     recurrentesDB,
   ] = resultados.map((resultado) => resultado.data || []);
 
-  // Crear una cuenta principal si el usuario todavía no tiene ninguna.
+  // Crear o actualizar la cuenta principal.
   if (cuentasDB.length === 0) {
     const cuentaBase = datosIniciales?.cuentaPrincipal || {};
 
@@ -63,20 +63,20 @@ export async function cargarDatosUsuario(userId, datosIniciales = {}) {
 
     const { error } = await supabase
       .from('cuentas')
-      .insert(registro);
+      .upsert(registro, { onConflict: 'user_id,id' });
 
     comprobar(error);
 
-    cuentasDB = [{
-      id: cuenta.id,
-      nombre: cuenta.nombre,
-      tipo: cuenta.tipo,
-      saldo_inicial: cuenta.saldoInicial,
-      icono: cuenta.icono,
-    }];
+    const { data, error: errorLectura } = await supabase
+      .from('cuentas')
+      .select('*')
+      .eq('user_id', userId);
+
+    comprobar(errorLectura);
+    cuentasDB = data || [];
   }
 
-  // Crear las categorías iniciales si el usuario todavía no tiene ninguna.
+  // Crear o actualizar las categorías iniciales.
   if (categoriasDB.length === 0) {
     const categoriasIniciales = Array.isArray(datosIniciales?.categorias)
       ? datosIniciales.categorias
@@ -93,10 +93,17 @@ export async function cargarDatosUsuario(userId, datosIniciales = {}) {
 
       const { error } = await supabase
         .from('categorias')
-        .insert(registros);
+        .upsert(registros, { onConflict: 'user_id,id' });
 
       comprobar(error);
-      categoriasDB = registros;
+
+      const { data, error: errorLectura } = await supabase
+        .from('categorias')
+        .select('*')
+        .eq('user_id', userId);
+
+      comprobar(errorLectura);
+      categoriasDB = data || [];
     }
   }
 

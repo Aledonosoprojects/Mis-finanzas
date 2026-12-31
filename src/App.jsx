@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useRef } from 'react';
 import './App.css';
 
@@ -9,6 +10,7 @@ import Recurrents from './components/Recurrents';
 import Calendario from './components/Calendario';
 import Categorias from './components/Categorias';
 import Cuentas from './components/Cuentas';
+import Tutorial from './components/Tutorial';
 
 import { supabase } from './lib/supabase';
 
@@ -56,6 +58,7 @@ function App() {
   const [userId, setUserId] = useState(null);
   const [datosCargados, setDatosCargados] = useState(false);
   const [errorCarga, setErrorCarga] = useState('');
+  const [mostrarTutorial, setMostrarTutorial] = useState(false);
 
   const procesadosRef = useRef(false);
 
@@ -87,6 +90,13 @@ function App() {
         if (!activo) return;
 
         setUserId(user.id);
+
+        // Mostrar el tutorial solamente a cuentas nuevas pendientes.
+        setMostrarTutorial(
+          user.user_metadata?.tutorial_pendiente === true &&
+          user.user_metadata?.tutorial_completado !== true
+        );
+
         setMovimientos(datos.movimientos || []);
         setPresupuestos(datos.presupuestos || {});
         setObjetivos(datos.objetivos || []);
@@ -403,7 +413,7 @@ function App() {
 
     try {
       await eliminarCategoriaDB(userId, id);
-      setCategorias((a) => a.filter((c) => String(c.id) !== String(id)));
+      setCategorias((a) => a.filter((c) => c.id !== id));
     } catch (error) {
       mostrarError(error);
     }
@@ -435,7 +445,7 @@ function App() {
 
     if (tieneMovimientos || tieneRecurrentes) {
       window.alert(
-        'No puedes eliminar esta cuenta porque tiene movimientos o recurrencias asociados.'
+        'No puedes eliminar esta cuenta porque tiene movimientos o recurrentes asociados.'
       );
       return;
     }
@@ -577,6 +587,32 @@ function App() {
   function irA(nombre) {
     setSeccion(nombre);
     setMovimientoEditar(null);
+  }
+
+  // FINALIZAR O SALTAR EL TUTORIAL
+  async function finalizarTutorial() {
+    const { data: { user: usuarioActual }, error: errorUsuario } =
+      await supabase.auth.getUser();
+
+    if (errorUsuario || !usuarioActual) {
+      console.error('No se pudo obtener el usuario:', errorUsuario);
+      return;
+    }
+
+    const { error } = await supabase.auth.updateUser({
+      data: {
+        ...(usuarioActual.user_metadata || {}),
+        tutorial_pendiente: false,
+        tutorial_completado: true,
+      },
+    });
+
+    if (error) {
+      console.error('Error guardando el tutorial:', error);
+      return;
+    }
+
+    setMostrarTutorial(false);
   }
 
   return (
@@ -865,6 +901,11 @@ function App() {
           />
         )}
       </main>
+
+      {/* TUTORIAL DE BIENVENIDA */}
+      {mostrarTutorial && (
+        <Tutorial onFinish={finalizarTutorial} />
+      )}
     </div>
   );
 }

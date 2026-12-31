@@ -108,6 +108,9 @@ function Autenticacion({ children }) {
         password,
         options: {
           emailRedirectTo: window.location.origin,
+          data: {
+            tutorial_pendiente: true,
+          },
         },
       });
 
